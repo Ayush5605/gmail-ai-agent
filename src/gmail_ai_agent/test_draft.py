@@ -4,7 +4,7 @@ from gmail_ai_agent.gmail.parser import (
     extract_email_body,
     extract_contact_email
 )
-from gmail_ai_agent.gmail.drafts import create_reply_draft
+from gmail_ai_agent.gmail.drafts import (create_reply_draft,draft_exists_for_message)
 from gmail_ai_agent.agent.graph import email_agent
 
 
@@ -56,6 +56,9 @@ def main():
     if not original_message_id:
         print("Error: Original Message-ID header is missing.")
         return
+    if draft_exists_for_message(original_message_id):
+       print("A draft already exists for this email. Skipping.")
+       return
 
     # Create Gmail draft
     draft = create_reply_draft(

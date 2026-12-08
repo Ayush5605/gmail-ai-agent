@@ -27,60 +27,92 @@ llm = ChatGroq(
 
 # Node 1: Check duplicate
 def check_duplicate(state: EmailAgentState):
-    exists = draft_exists_for_message(
-        state["message_header_id"]
-    )
+    try:
+        exists = draft_exists_for_message(
+            state["message_header_id"]
+        )
 
-    return {
-        "is_duplicate": exists,
-        "status": "duplicate_found" if exists else "new_email"
-    }
+        return {
+            "is_duplicate": exists,
+            "status": "duplicate_found" if exists else "new_email",
+            "error": ""
+        }
+
+    except Exception as e:
+        return {
+            "is_duplicate": False,
+            "status": "failed",
+            "error": f"Duplicate check failed: {str(e)}"
+        }
 
 
 # Conditional routing
 def route_after_duplicate_check(state: EmailAgentState):
+    if state["status"] == "failed":
+        return "end"
+
     if state["is_duplicate"]:
         return "end"
 
     return "generate_reply"
 
+def route_after_generation(state: EmailAgentState):
+    if state["status"] == "failed":
+        return "end"
+
+    return "create_draft"
+
 
 # Node 2: Generate reply
 def generate_reply(state: EmailAgentState):
-    messages = [
-        SystemMessage(content=SYSTEM_PROMPT),
-        HumanMessage(
-            content=build_email_prompt(
-                sender=state["sender"],
-                subject=state["subject"],
-                email_body=state["email_body"]
+    try:
+        messages = [
+            SystemMessage(content=SYSTEM_PROMPT),
+            HumanMessage(
+                content=build_email_prompt(
+                    sender=state["sender"],
+                    subject=state["subject"],
+                    email_body=state["email_body"]
+                )
             )
-        )
-    ]
+        ]
 
-    response = llm.invoke(messages)
+        response = llm.invoke(messages)
 
-    return {
-        "generated_reply": response.content,
-        "status": "reply_generated"
-    }
+        return {
+            "generated_reply": response.content,
+            "status": "reply_generated",
+            "error": ""
+        }
 
+    except Exception as e:
+        return {
+            "status": "failed",
+            "error": f"Reply generation failed: {str(e)}"
+        }
 
 # Node 3: Create Gmail draft
 def create_draft(state: EmailAgentState):
-    draft = create_reply_draft(
-        recipient=state["recipient"],
-        subject=state["subject"],
-        reply_body=state["generated_reply"],
-        thread_id=state["thread_id"],
-        original_message_id=state["message_header_id"]
-    )
+    try:
+        draft = create_reply_draft(
+            recipient=state["recipient"],
+            subject=state["subject"],
+            reply_body=state["generated_reply"],
+            thread_id=state["thread_id"],
+            original_message_id=state["message_header_id"]
+        )
 
-    return {
-        "draft_id": draft["id"],
-        "status": "draft_created"
-    }
+        return {
+            "draft_id": draft["id"],
+            "status": "draft_created",
+            "error": ""
+        }
 
+    except Exception as e:
+        return {
+            "status": "failed",
+            "error": f"Draft creation failed: {str(e)}"
+        }
 
 # Build graph
 builder = StateGraph(EmailAgentState)
@@ -100,7 +132,14 @@ builder.add_conditional_edges(
     }
 )
 
-builder.add_edge("generate_reply", "create_draft")
+builder.add_conditional_edges(
+    "generate_reply",
+    route_after_generation,
+    {
+        "end": END,
+        "create_draft": "create_draft"
+    }
+)
 builder.add_edge("create_draft", END)
 
 email_agent = builder.compile()

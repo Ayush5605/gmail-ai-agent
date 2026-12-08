@@ -4,8 +4,62 @@ from gmail_ai_agent.gmail.parser import (
     extract_email_body,
     extract_contact_email
 )
-from gmail_ai_agent.gmail.drafts import create_reply_draft
 from gmail_ai_agent.agent.graph import email_agent
+
+
+def process_email(email):
+
+    # 1. Extract email details
+    email_body = extract_email_body(email["payload"])
+
+    recipient = (
+        extract_contact_email(email_body)
+        or email["sender"]
+    )
+
+    message_header_id = email.get("message_header_id")
+
+    if not message_header_id:
+        print("Missing Message-ID. Skipping email.")
+        return "failed"
+
+    # 2. Prepare LangGraph state
+    state = {
+        "email_id": email["id"],
+        "thread_id": email["thread_id"],
+        "message_header_id": message_header_id,
+        "sender": email["sender"],
+        "recipient": recipient,
+        "subject": email["subject"],
+        "email_body": email_body,
+        "generated_reply": "",
+        "is_duplicate": False,
+        "draft_id": "",
+        "status": "pending",
+        "error": ""
+    }
+
+    # 3. Execute agent
+    result = email_agent.invoke(state)
+
+    print("Workflow Status:", result["status"])
+
+    if result["status"] == "duplicate_found":
+        print("Draft already exists. Skipping.")
+        return "skipped"
+
+    if result["status"] == "failed":
+        print("Error:", result["error"])
+        return "failed"
+
+    if result["status"] == "draft_created":
+        print("Draft created:", result["draft_id"])
+        print("Recipient:", recipient)
+        print("Generated Reply:")
+        print(result["generated_reply"])
+        return "success"
+
+    return "failed"
 
 
 def main():
@@ -17,63 +71,43 @@ def main():
         print("No unread emails found.")
         return
 
-    email = emails[0]
+    print(f"\nFound {len(emails)} unread emails.")
+    print("=" * 50)
 
-    # 2. Extract email details
-    email_body = extract_email_body(email["payload"])
+    # 2. Process each email independently
+    success = 0
+    skipped = 0
+    failed = 0
 
-    recipient = (
-        extract_contact_email(email_body)
-        or email["sender"]
-    )
+    for index, email in enumerate(emails, start=1):
 
-    message_header_id = email.get("message_header_id")
+        print(f"\nProcessing Email {index}/{len(emails)}")
+        print("-" * 50)
+        print("Subject:", email["subject"])
+        print("Sender:", email["sender"])
 
-    if not message_header_id:
-        print("Original Message-ID missing. Skipping email.")
-        return
+        try:
+            result = process_email(email)
 
-    # 3. Prepare LangGraph state
-    state = {
-        "email_id": email["id"],
-        "thread_id": email["thread_id"],
-        "message_header_id": message_header_id,
-        "sender": email["sender"],
-        "recipient": recipient,
-        "subject": email["subject"],
-        "email_body": email_body,
-        "generated_reply": "",
-        "is_duplicate": False,
-        "status": "pending"
-    }
+            if result == "success":
+                success += 1
+            elif result == "skipped":
+                skipped += 1
+            else:
+                failed += 1
 
-    # 4. Execute LangGraph
-    result = email_agent.invoke(state)
+        except Exception as e:
+            failed += 1
+            print("Unexpected error:", str(e))
 
-    print("\nWorkflow status:", result["status"])
-
-    # 5. Stop if duplicate
-    if result["is_duplicate"]:
-        print("Draft already exists. Skipping.")
-        return
-
-    # 6. Create Gmail draft
-    reply = result["generated_reply"]
-
-    print("\nGenerated Reply:")
-    print("-----------------------------")
-    print(reply)
-
-    draft = create_reply_draft(
-        recipient=result["recipient"],
-        subject=result["subject"],
-        reply_body=reply,
-        thread_id=result["thread_id"],
-        original_message_id=result["message_header_id"]
-    )
-
-    print("\nGmail draft created successfully!")
-    print("Draft ID:", draft["id"])
+    # 3. Processing summary
+    print("\n" + "=" * 50)
+    print("PROCESSING SUMMARY")
+    print("=" * 50)
+    print("Total emails:", len(emails))
+    print("Drafts created:", success)
+    print("Duplicates skipped:", skipped)
+    print("Failed:", failed)
 
 
 if __name__ == "__main__":

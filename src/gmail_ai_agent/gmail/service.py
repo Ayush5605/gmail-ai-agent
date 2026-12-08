@@ -14,19 +14,10 @@ def fetch_unread_emails():
     ).execute()
 
     messages = results.get("messages", [])
-
     emails = []
-    processed_ids = set()
 
     for message in messages:
-
         message_id = message["id"]
-
-        # Avoid duplicate messages
-        if message_id in processed_ids:
-            continue
-
-        processed_ids.add(message_id)
 
         email_data = service.users().messages().get(
             userId="me",
@@ -34,10 +25,11 @@ def fetch_unread_emails():
             format="full"
         ).execute()
 
-        headers = email_data["payload"].get("headers", [])
+        headers = email_data.get("payload", {}).get("headers", [])
 
         subject = ""
         sender = ""
+        message_header_id = ""
 
         for header in headers:
             name = header["name"].lower()
@@ -48,13 +40,17 @@ def fetch_unread_emails():
             elif name == "from":
                 sender = header["value"]
 
+            elif name == "message-id":
+                message_header_id = header["value"]
+
         emails.append({
             "id": message_id,
             "thread_id": email_data["threadId"],
             "sender": sender,
             "subject": subject,
             "snippet": email_data.get("snippet", ""),
-            "payload": email_data["payload"]
+            "payload": email_data["payload"],
+            "message_header_id": message_header_id
         })
 
     return emails

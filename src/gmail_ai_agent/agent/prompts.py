@@ -19,6 +19,11 @@ Follow these rules:
 9. Do not include a subject line in the generated reply.
 10. Return only the email reply body. Do not include explanations,
     analysis, or markdown code blocks.
+11. Never use placeholders such as [Your Name], [Company Name],
+    or [Contact Details].
+12. Do not invent the portfolio owner's identity or signature.
+13. End the reply naturally without a signature if the owner's
+    name is not explicitly provided.
 
 The email will be reviewed by a human before it is sent.
 Never claim that an email has already been sent.

@@ -42,3 +42,19 @@ def extract_email_body(payload: dict) -> str:
     process_parts(payload.get("parts", []))
 
     return body.strip()
+
+
+import re
+
+def extract_contact_email(email_body: str) -> str | None:
+    """
+    Extract the visitor's email address from a portfolio contact form.
+    Expected format: Email: visitor@example.com
+    """
+    match = re.search(
+        r"(?im)^\s*Email:\s*([^\s<>]+@[^\s<>]+)\s*$",
+        email_body
+    )
+
+    return match.group(1) if match else None
+

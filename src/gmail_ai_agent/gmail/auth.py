@@ -1,68 +1,91 @@
 
-import os
+from __future__ import annotations
 
+import logging
 from pathlib import Path
 
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
-from googleapiclient.discovery import build
+from googleapiclient.discovery import Resource, build
 
+logger = logging.getLogger(__name__)
 
-# Project root directory
+# src/gmail_ai_agent/gmail/auth.py -> parents[3] is the project root.
 BASE_DIR = Path(__file__).resolve().parents[3]
+CREDENTIALS_DIR = BASE_DIR / "credentials"
+CREDENTIALS_FILE = CREDENTIALS_DIR / "credentials.json"
+TOKEN_FILE = CREDENTIALS_DIR / "token.json"
 
-# OAuth files
-CREDENTIALS_FILE = BASE_DIR / "credentials.json"
-TOKEN_FILE = BASE_DIR / "token.json"
-
-# Gmail API permissions
+# Minimum permissions the agent needs.
+# If you change these, delete token.json and log in again.
 SCOPES = [
-    "https://www.googleapis.com/auth/gmail.readonly",
-    "https://www.googleapis.com/auth/gmail.compose",
+    "https://www.googleapis.com/auth/gmail.readonly",  # search and read mail
+    "https://www.googleapis.com/auth/gmail.send",      # send replies
+    "https://www.googleapis.com/auth/gmail.modify",    # add labels / mark processed
 ]
 
 
-def get_gmail_service():
-    """Authenticate with Google and return Gmail API service."""
+def _load_saved_credentials() -> Credentials | None:
+    """Load credentials from token.json, or None if missing or unreadable."""
+    if not TOKEN_FILE.exists():
+        return None
+    try:
+        return Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
+    except (ValueError, KeyError) as exc:
+        logger.warning("Could not read %s (%s); a new login is required.", TOKEN_FILE, exc)
+        return None
 
-    creds = None
 
-    # Check whether an existing token is available
-    if TOKEN_FILE.exists():
-        creds = Credentials.from_authorized_user_file(
-            str(TOKEN_FILE),
-            SCOPES
+def _run_login_flow() -> Credentials:
+    """Open the browser for the one-time Google OAuth consent flow."""
+    if not CREDENTIALS_FILE.exists():
+        raise FileNotFoundError(
+            f"OAuth client file not found: {CREDENTIALS_FILE}\n"
+            "Download it from Google Cloud Console (APIs & Services > Credentials) "
+            "and save it there."
         )
+    flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS_FILE), SCOPES)
+    return flow.run_local_server(port=0)
 
-    # Authenticate if credentials are missing or invalid
-    if not creds or not creds.valid:
 
-        # Refresh expired credentials if possible
+def _save_credentials(creds: Credentials) -> None:
+    CREDENTIALS_DIR.mkdir(parents=True, exist_ok=True)
+    TOKEN_FILE.write_text(creds.to_json(), encoding="utf-8")
+
+
+def get_credentials() -> Credentials:
+    """Return valid Google credentials, refreshing or re-authenticating if needed."""
+    creds = _load_saved_credentials()
+
+    if creds and creds.valid:
+        return creds
+
+    try:
         if creds and creds.expired and creds.refresh_token:
+            logger.info("Refreshing expired Gmail token.")
             creds.refresh(Request())
-
         else:
-            if not CREDENTIALS_FILE.exists():
-                raise FileNotFoundError(
-                    f"OAuth credentials not found: {CREDENTIALS_FILE}"
-                )
+            creds = _run_login_flow()
+    except RefreshError:
+        # Token revoked, expired (e.g. app in Testing mode) or scopes changed.
+        logger.warning("Token refresh failed; starting a new login.")
+        creds = _run_login_flow()
 
-            flow = InstalledAppFlow.from_client_secrets_file(
-                str(CREDENTIALS_FILE),
-                SCOPES
-            )
+    _save_credentials(creds)
+    return creds
 
-            creds = flow.run_local_server(port=0)
 
-        # Save credentials for future use
-        TOKEN_FILE.write_text(creds.to_json(), encoding="utf-8")
+def get_gmail_service() -> Resource:
+    """Authenticate and return the Gmail API service."""
+    creds = get_credentials()
+    # cache_discovery=False avoids a noisy file_cache warning from the client library.
+    return build("gmail", "v1", credentials=creds, cache_discovery=False)
 
-    # Build Gmail API service
-    service = build(
-        "gmail",
-        "v1",
-        credentials=creds
-    )
 
-    return service
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    service = get_gmail_service()
+    profile = service.users().getProfile(userId="me").execute()
+    print(f"Authenticated as: {profile['emailAddress']}")

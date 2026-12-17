@@ -5,3 +5,17 @@ token.json
 .venv/
 __pycache__/
 *.pyc
+credentials
+*.storage
+# secrets
+.env
+credentials/
+credentials.json
+token.json
+
+# local data
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
